@@ -90,9 +90,28 @@ export function isNewTask(text: string, recent: string[]): boolean {
   return comparable.every((r) => [...w].filter((x) => r.has(x)).length / new Set([...w, ...r]).size < 0.1)
 }
 
-// At a safe moment a compaction must free at least this much. Below it, writing the summary and
-// re-caching the shrunken conversation usually cost more than the smaller context saves.
-export const MIN_GAIN = 100_000
+// What writing a summary costs in output tokens, and the growth per step assumed until the session
+// has measured its own. The measured growth is kept within GROWTH_MIN..GROWTH_MAX.
+export const SUMMARY_OUT = 8_000
+export const GROWTH_DEFAULT = 2_000
+export const GROWTH_MIN = 500
+export const GROWTH_MAX = 10_000
+export const GROWTH_MIN_STEPS = 5
+
+// Context added per main step since the segment started (the session's first step or the first step
+// after a compaction). A default until enough steps have been seen.
+export function growthPerStep(ctx: number, segStart: number, steps: number): number {
+  if (steps < GROWTH_MIN_STEPS) return GROWTH_DEFAULT
+  return Math.min(GROWTH_MAX, Math.max(GROWTH_MIN, (ctx - segStart) / steps))
+}
+
+// True when compacting from ctx down to landing is expected to pay for itself: the tokens it frees
+// have to outweigh writing the summary and re-caching the shrunken conversation.
+export function paysBack(ctx: number, landing: number, growth: number): boolean {
+  // ponytail: 2 * landing counts the whole landing as re-written though the system prompt and tools stay cached, so it errs toward compacting later.
+  return ctx - landing >= Math.sqrt(20 * growth * (0.1 * ctx + 5 * SUMMARY_OUT + 2 * landing))
+}
+
 // At the hard limit any real gain is enough. This minimum only keeps a conversation that cannot
 // shrink from compacting at every turn end.
 export const HARD_MIN_GAIN = 20_000
@@ -113,12 +132,13 @@ export function guardDecision(i: {
   declinedHard: boolean
   floor?: number // context of the first step after the last compaction; 0 before the first one
   startCtx?: number // what the session loads before any work, measured at its first step
+  growth?: number // context added per main step since the segment started; absent = GROWTH_DEFAULT
 }): GuardAction {
   if (i.mode === 'off' || i.ctx < i.soft) return 'none'
   const floor = i.floor ?? 0
   if (i.ctx >= i.hard) {
     if (i.ctx - floor < HARD_MIN_GAIN) return 'none' // only a measured floor counts here, never an estimate
-  } else if (i.ctx - (floor || (i.startCtx ?? 0) + SUMMARY_EST) < MIN_GAIN) return 'none'
+  } else if (!paysBack(i.ctx, floor || (i.startCtx ?? 0) + SUMMARY_EST, i.growth ?? GROWTH_DEFAULT)) return 'none'
   if (i.at === 'prompt') return i.mode === 'auto' && i.newTask ? 'compact-before-prompt' : 'none'
   if (i.ctx >= i.hard) return i.mode === 'auto' ? 'compact-at-turn-end' : i.declinedHard ? 'none' : 'ask'
   if (!i.taskDone) return 'none'

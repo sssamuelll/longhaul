@@ -4,8 +4,8 @@ import { readConfig, type Config } from './config'
 import { trimSkills, keptByPattern } from './skills'
 import { contextOf } from './prices'
 import { KEEP_LIST, REASON_LABEL, withKeepList, buildCompactInstructions, setSoftLimit, getSoftLimit, declineAsk, resetDeclines, clearHardDecline, declines, isSelfCompacting, setSelfCompacting, type Compacted, type CompactContext } from './compact'
-import { lastMainCtx, setMainCtx, setCompactPending, isCompactPending, setFloor, takeAboveSoftLog, newEpoch, epoch, peekRecord, setRecord, getFloor, getEpochFiles, addEpochFiles, clearEpochFiles, getStartCtx, addInstructionParts, getInstructionParts, markFloorPending, notePrompt, measureStep, CHARS_PER_TOKEN } from './session'
-import { emptyFacts, observeTool, isTaskDone, isNewTask, guardDecision, type TurnFacts } from './guard'
+import { lastMainCtx, setMainCtx, setCompactPending, isCompactPending, setFloor, takeAboveSoftLog, newEpoch, epoch, peekRecord, setRecord, getFloor, getEpochFiles, addEpochFiles, clearEpochFiles, getStartCtx, addInstructionParts, getInstructionParts, markFloorPending, notePrompt, measureStep, getSegment, CHARS_PER_TOKEN } from './session'
+import { emptyFacts, observeTool, isTaskDone, isNewTask, guardDecision, growthPerStep, type TurnFacts } from './guard'
 import { addStep, capRecord, lastActivity, newRecord, KEEP_DAYS, parse, projectOf, totalCost, MAX_RATE, SESSION_PREFIX, type CompactReason, type SessionRecord } from './ledger'
 import { SEP, NOTICE_MCP, WEEK_KEY, localDate, parseReset, pace, asReading, settle, type Pace, type Reading } from './budget'
 import { eventText, meterSegs } from './band'
@@ -749,6 +749,7 @@ async function atTurnEnd($: EngineInterface, cfg: Config): Promise<string> {
     ctx: lastMainCtx,
     floor: getFloor(),
     startCtx: getStartCtx(),
+    growth: growthPerStep(lastMainCtx, getSegment().start, getSegment().steps),
     soft: cfg.softLimit,
     hard: cfg.hardLimit,
     at: 'turn-end',
@@ -813,6 +814,7 @@ async function atPrompt($: EngineInterface, cfg: Config, text: string, canDrop: 
         ctx: lastMainCtx,
         floor: getFloor(),
         startCtx: getStartCtx(),
+        growth: growthPerStep(lastMainCtx, getSegment().start, getSegment().steps),
         soft: cfg.softLimit,
         hard: cfg.hardLimit,
         at: 'prompt',

@@ -333,7 +333,7 @@ const bash = ($: any, command: string) => $.tool.call({ tool: 'Bash', command })
 const soft = { options: { guard_mode: 'auto', soft_limit: 150000, hard_limit: 300000 } }
 const logsOf = (seen: unknown): string[] => (seen as { logs: string[] }).logs
 
-test('a compaction that leaves the context above the soft limit says so once and waits for MIN_GAIN', soft, async ($, on) => {
+test('a compaction that leaves the context above the soft limit says so once and waits until compacting pays', soft, async ($, on) => {
   const clock = mock.clock(on)
   const seen = stub(on, {}, { tokensBefore: 280000, tokensAfter: 60000 })
   on('tool.call', async () => ({ result: {} }) as never)
@@ -349,13 +349,13 @@ test('a compaction that leaves the context above the soft limit says so once and
   await clock.advance(10)
   await clock.settle()
   expect(seen.length).toBe(1) // task is done, context is over soft, but nothing to gain
-  await step($, on, 259000)
+  await step($, on, 284000)
   await bash($, 'git commit -m y')
   await done($)
   await clock.advance(10)
   await clock.settle()
-  expect(seen.length).toBe(1) // 99k past the floor
-  await step($, on, 260000)
+  expect(seen.length).toBe(1) // from a floor of 160k the compaction would not pay yet: it does from 284,654
+  await step($, on, 285000)
   await bash($, 'git commit -m z')
   await done($)
   await clock.advance(10)
@@ -401,7 +401,7 @@ test('the floor after a compaction is the next step, not the summary size Claude
   on('prompt.submit', async (_$, e) => ({ text: e.text }))
   await session($, on, true)
   await step($, on, 100000) // the start load
-  await step($, on, 250000)
+  await step($, on, 270000) // a landing of 145k pays from 264,406
   await bash($, 'git commit -m x')
   await done($)
   await settle(clock)
@@ -412,8 +412,8 @@ test('the floor after a compaction is the next step, not the summary size Claude
   await bash($, 'git commit -m y')
   await done($)
   await settle(clock)
-  expect(seen.length).toBe(1) // 55k past the measured floor is not worth a compaction
-  await step($, on, 245000)
+  expect(seen.length).toBe(1) // 55k past the measured floor does not pay for a compaction
+  await step($, on, 266000)
   await bash($, 'git commit -m z')
   await done($)
   await settle(clock)
@@ -454,11 +454,11 @@ test("the first prompt's size is taken off the start load", soft, async ($, on) 
   await session($, on, true)
   await $.prompt.submit({ text: 'x'.repeat(150_000) }) // a pasted log of about 50k tokens
   await step($, on, 140000)
-  await step($, on, 240000)
+  await step($, on, 260000)
   await bash($, 'git commit -m x')
   await done($)
   await settle(clock)
-  expect(seen.length).toBe(1) // start load 90k, so 240k frees about 105k
+  expect(seen.length).toBe(1) // start load 90k: it pays from 250,772; with the prompt counted in, not below the hard limit
 })
 
 test('a first step far above any start load, as in a resumed conversation, is capped', soft, async ($, on) => {
@@ -467,11 +467,11 @@ test('a first step far above any start load, as in a resumed conversation, is ca
   on('tool.call', async () => ({ result: {} }) as never)
   await session($, on, true)
   await step($, on, 250000)
-  await step($, on, 270000)
+  await step($, on, 295000)
   await bash($, 'git commit -m x')
   await done($)
   await settle(clock)
-  expect(seen.length).toBe(1)
+  expect(seen.length).toBe(1) // capped at 120k it pays from 291,355; uncapped it never would below the hard limit
 })
 
 test('a held new-task prompt goes into the compaction instructions word for word', soft, async ($, on) => {
@@ -480,7 +480,7 @@ test('a held new-task prompt goes into the compaction instructions word for word
   on('prompt.submit', async (_$, e) => ({ text: e.text }))
   await session($, on, true)
   await step($, on, 90000)
-  await step($, on, 250000)
+  await step($, on, 260000)
   const r = await $.prompt.submit({ text: "what's next? the README, and don't touch PRIVACY.md" })
   expect(r.drop).toBe('longhaul: compacting before the new task')
   await settle(clock)
@@ -767,4 +767,17 @@ test("the engine running the mod's own compaction through its hook counts it onc
   expect(saved.compactionLog.map((e: any) => e.reason)).toEqual(['hard-limit'])
   expect(seen[1]).toBe(KEEP_LIST) // the keep-list is not added twice
   expect(lines({ logs })).toEqual([`compacted 320k ${ARROW} 20k ${DOT} hard limit`])
+})
+
+test('a session that grows slowly compacts sooner than the default growth would allow', soft, async ($, on) => {
+  const clock = mock.clock(on)
+  const seen = stub(on, {}, { tokensBefore: 264000, tokensAfter: 45000 })
+  on('tool.call', async () => ({ result: {} }) as never)
+  await step($, on, 250000) // a resumed conversation: the start load is capped at 120k, so the landing is 165k
+  for (let ctx = 251000; ctx <= 261000; ctx += 1000) await step($, on, ctx)
+  await step($, on, 264000) // twelve steps, 1,167 tokens each: it pays from about 261k; at the default 2,000, only from 291,355
+  await bash($, 'git commit -m x')
+  await done($)
+  await settle(clock)
+  expect(seen.length).toBe(1)
 })
