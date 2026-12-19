@@ -13,6 +13,23 @@ const MIN_PROJECT = 6 * 3_600_000
 
 export type Pace = { weekly: number; today: number; allowance: number; resetsAt: number; runsOutAt: number | null }
 
+// The latest weekly reading, kept in the plugin store so every window draws the same one.
+// A session only learns the limits from its own responses; `at` says when the reading was taken.
+export const WEEK_KEY = 'week'
+export type Reading = { percent: number; resetsAt: number; at: number }
+
+export function asReading(v: unknown): Reading | null {
+  const r = v as Reading | null
+  return r !== null && typeof r === 'object' && [r.percent, r.resetsAt, r.at].every(Number.isFinite) ? r : null
+}
+
+// A reading whose week has ended is a new week with nothing used yet, until a response says more.
+export function settle(r: Reading, now: number): Reading {
+  if (r.resetsAt > now) return r
+  const weeks = Math.floor((now - r.resetsAt) / (7 * DAY)) + 1
+  return { percent: 0, resetsAt: r.resetsAt + weeks * 7 * DAY, at: r.resetsAt }
+}
+
 export const shortDay = (t: number): string => SHORT[new Date(t).getDay()]
 export const longDay = (t: number): string => LONG[new Date(t).getDay()]
 

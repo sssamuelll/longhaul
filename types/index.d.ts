@@ -8,7 +8,7 @@ export type BandEvent =
 export type Meter = {
   ctx: number
   hard: number
-  pace: { weekly: number; today: number; allowance: number; resetsAt: number; runsOutAt: number | null; stale: boolean } | null
+  pace: { weekly: number; today: number; allowance: number; resetsAt: number; runsOutAt: number | null } | null
 }
 
 declare module 'claude-code' {
