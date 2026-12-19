@@ -781,3 +781,19 @@ test('a session that grows slowly compacts sooner than the default growth would 
   await settle(clock)
   expect(seen.length).toBe(1)
 })
+
+test('the first step after a compaction is logged as where it landed', soft, async ($, on) => {
+  const files = new Map<string, unknown>()
+  stub(on, files, { tokensBefore: 250000, tokensAfter: 45000 })
+  await step($, on, 100000) // the start load
+  await step($, on, 250000)
+  await ($.session.compact as (a: object) => Promise<unknown>)({ trigger: 'manual', messages: [{ role: 'user', text: 's', toolUses: [] }] })
+  await done($)
+  expect('landed' in recordOf(files).compactionLog.at(-1)).toBe(false) // not measured yet
+  await step($, on, 140000)
+  await done($)
+  expect(recordOf(files).compactionLog.at(-1)).toMatchObject({ before: 250000, after: 45000, landed: 140000 })
+  await step($, on, 150000)
+  await done($)
+  expect(recordOf(files).compactionLog.at(-1).landed).toBe(140000)
+})

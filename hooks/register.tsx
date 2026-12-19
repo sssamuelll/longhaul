@@ -901,6 +901,8 @@ export const register: Register = (on, options) => {
           const ctx = contextOf(r.usage)
           setMainCtx(ctx)
           const floor = measureStep(ctx)
+          const last = rec.compactionLog.at(-1)
+          if (floor !== undefined && last && last.landed === undefined) last.landed = ctx
           if (floor !== undefined && floor > cfg.softLimit && takeAboveSoftLog())
             $.ui.log('the conversation is still above the soft limit after compacting; raise soft_limit or trim CLAUDE.md and MCP servers', { to: 'transcript' })
         }

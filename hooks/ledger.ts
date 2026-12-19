@@ -14,7 +14,7 @@ export type Decision = {
 }
 
 export type CompactReason = 'task-done' | 'new-task' | 'hard-limit' | 'retry' | 'button' | 'manual' | 'auto'
-export type CompactionEntry = { at: number; trigger: 'plugin' | 'manual' | 'auto'; reason: CompactReason; before?: number; after?: number }
+export type CompactionEntry = { at: number; trigger: 'plugin' | 'manual' | 'auto'; reason: CompactReason; before?: number; after?: number; landed?: number } // landed: the measured context of the first main step after it
 
 export type SessionRecord = {
   v: 1
