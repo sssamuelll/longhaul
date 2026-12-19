@@ -57,7 +57,7 @@ test('the ask waits for an idle prompt; a finished-event line still shows while 
 // ---- the meter row ----
 
 const noon = (d: number) => new Date(2026, 9, d, 12).getTime()
-const pace0 = { weekly: 38, today: 9, allowance: 11, resetsAt: noon(23), runsOutAt: null, stale: false } // resets on a Friday
+const pace0 = { weekly: 38, today: 9, allowance: 11, resetsAt: noon(23), runsOutAt: null } // resets on a Friday
 const meter0 = { ctx: 24518, hard: 300000, pace: pace0 }
 const row = (m: any, cols: number) => meterSegs(m, cols).map((s) => s.text).join('')
 
@@ -80,11 +80,8 @@ test('the meter row fits the band: bars shrink, then the pace words go, then the
   expect(row(meter0, 40)).toContain('today 9% of 11%')
 })
 
-test('the meter row without a weekly limit, and in a week that has already reset', async () => {
+test('the meter row without a weekly limit', async () => {
   expect(row({ ctx: 41000, hard: 300000, pace: null }, 120)).toMatch(/^\u258e context \u2501*\u2500+ 41k$/)
-  const stale = row({ ...meter0, pace: { ...pace0, stale: true } }, 120)
-  expect(stale).toMatch(/ 38%$/)
-  expect(stale).not.toContain('today')
 })
 
 test('the band draws the meter under the event, and the meter alone while an ask waits', async ($, on) => {

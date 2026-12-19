@@ -6,7 +6,7 @@ import { KEEP_LIST, REASON_LABEL, withKeepList, buildCompactInstructions, setSof
 import { lastMainCtx, setMainCtx, setCompactPending, isCompactPending, setFloor, takeAboveSoftLog, newEpoch, epoch, peekRecord, setRecord, getFloor, getEpochFiles, addEpochFiles, clearEpochFiles, getStartCtx, addInstructionParts, getInstructionParts, markFloorPending, notePrompt, measureStep } from './session'
 import { emptyFacts, observeTool, isTaskDone, isNewTask, guardDecision, type TurnFacts } from './guard'
 import { addStep, capRecord, lastActivity, newRecord, KEEP_DAYS, parse, projectOf, totalCost, MAX_RATE, SESSION_PREFIX, type CompactReason, type SessionRecord } from './ledger'
-import { SEP, NOTICE_MCP, localDate, parseReset, pace } from './budget'
+import { SEP, NOTICE_MCP, WEEK_KEY, localDate, parseReset, pace, asReading, settle, type Pace, type Reading } from './budget'
 import { eventText, meterSegs } from './band'
 import { buildReport, renderText, windowOf, type ReportData } from './report'
 import { NOTICE_TOTAL, NOTICE_EVERY, DUP_TOKENS, instructionParts, snapshotOf, unusedOf, addCalls, historyOf, healthAdvice, renderHealth, type BaseSnapshot } from './health'
@@ -27,6 +27,10 @@ let tries = { id: '', n: 0 } // a failing or empty breakdown is tried at most tw
 let judged = '' // the session whose heads-up has been decided (shown, or not due)
 let pending: Promise<SessionRecord> | null = null
 let pendingId = ''
+let lastOwn = '' // this session's last own weekly reading, as percent@resetsAt
+let ticker: { cancel: () => void } | null = null
+
+const TICK = 60_000 // how often an idle window looks at the shared weekly reading
 
 const k = (n: number): string => `${Math.floor(n / 1000)}k`
 
@@ -285,6 +289,54 @@ async function compactNow($: EngineInterface, reason: CompactReason, ctx?: Compa
 
 // ---- the weekly meter ----
 
+// The week as every window should draw it. A session's own reading is the one its last response
+// carried, so it counts as news only when it moved; otherwise the shared one, which another window
+// may have written since, is the latest. A reading from a week that has ended is never news.
+async function weekReading($: EngineInterface, own: Reading | null, now: number): Promise<Reading | null> {
+  const shared = asReading(await $.store.get(WEEK_KEY))
+  const sig = own ? `${own.percent}@${own.resetsAt}` : lastOwn
+  const isNews = own !== null && own.resetsAt > now && (sig !== lastOwn || !shared)
+  lastOwn = sig
+  if (isNews) await $.store.set(WEEK_KEY, own)
+  const best = isNews ? own : (shared ?? own)
+  return best ? settle(best, now) : null
+}
+
+// The pace against the day's first reading; a reading below it means the week reset since.
+async function weekPace($: EngineInterface, week: Reading, now: number): Promise<Pace> {
+  const key = `day:${localDate(now)}`
+  let midnight = await $.store.get(key)
+  if (typeof midnight !== 'number') {
+    midnight = week.percent
+    await $.store.set(key, week.percent)
+  } else if (week.percent < midnight) {
+    midnight = 0
+    await $.store.set(key, 0)
+  }
+  return pace({ percent: week.percent, resetsAt: week.resetsAt, now, midnightPercent: midnight as number })
+}
+
+// Between turns: an idle window follows the other windows' readings and the week's reset.
+async function tick($: EngineInterface, cfg: Config): Promise<void> {
+  try {
+    const now = await $.clock.now()
+    const week = await weekReading($, null, now)
+    if (week) await setMeter($, { ctx: lastMainCtx, hard: cfg.hardLimit, pace: await weekPace($, week, now) })
+  } catch (err) {
+    fail($, 'meter tick', err)
+  }
+}
+
+async function startTick($: EngineInterface, cfg: Config): Promise<void> {
+  try {
+    ticker?.cancel()
+    ticker = $.clock.every(TICK, () => void tick($, cfg))
+  } catch (err) {
+    fail($, 'meter timer', err)
+  }
+  await tick($, cfg)
+}
+
 // After each main turn: the meter, the rate point, and the once-a-day over-pace heads-up.
 async function updateBudget($: EngineInterface, cfg: Config): Promise<void> {
   const off = cfg.budgetMode === 'off' // off hides the meter and the heads-up; the weekly reading is still recorded
@@ -294,32 +346,26 @@ async function updateBudget($: EngineInterface, cfg: Config): Promise<void> {
     $.ui.log(`longhaul: rate limit kinds: ${usage.rateLimits.map((r) => r.kind).join(', ') || 'none'}`, { to: 'debug' })
   }
   const seven = usage.rateLimits.find((r) => r.kind === 'seven_day') ?? usage.rateLimits.find((r) => /seven|7|week/i.test(r.kind))
-  const resetsAt = parseReset(seven?.resetsAt)
-  if (!seven || resetsAt === null) {
+  const ownReset = parseReset(seven?.resetsAt)
+  const now = await $.clock.now()
+  const own = seven && ownReset !== null ? { percent: seven.percentUsed, resetsAt: ownReset, at: now } : null
+  const week = await weekReading($, own, now)
+  if (!week) {
     await setMeter($, off ? null : { ctx: lastMainCtx, hard: cfg.hardLimit, pace: null })
     return
   }
-  const now = await $.clock.now()
-  const date = localDate(now)
-  const percent = seven.percentUsed
-  const key = `day:${date}`
-  let midnight = await $.store.get(key)
-  if (typeof midnight !== 'number') {
-    midnight = percent
-    await $.store.set(key, percent)
-  } else if (percent < midnight) {
-    midnight = 0 // the week reset after the snapshot
-    await $.store.set(key, 0)
+  if (seven && own) {
+    const rec = await current($)
+    if (rec.rate.at(-1)?.[1] !== own.percent) {
+      rec.rate.push([now, own.percent, totalCost(rec.cost)])
+      rec.rate = rec.rate.slice(-MAX_RATE)
+    }
+    rec.weekResetsAt = seven.resetsAt
   }
-  const rec = await current($)
-  if (rec.rate.at(-1)?.[1] !== percent) {
-    rec.rate.push([now, percent, totalCost(rec.cost)])
-    rec.rate = rec.rate.slice(-MAX_RATE)
-  }
-  rec.weekResetsAt = seven.resetsAt
-  const p = pace({ percent, resetsAt, now, midnightPercent: midnight as number })
-  await setMeter($, off ? null : { ctx: lastMainCtx, hard: cfg.hardLimit, pace: { ...p, stale: resetsAt <= now } })
-  if (!off && resetsAt > now && p.runsOutAt !== null && p.today > p.allowance * 1.5) {
+  const p = await weekPace($, week, now)
+  await setMeter($, off ? null : { ctx: lastMainCtx, hard: cfg.hardLimit, pace: p })
+  if (!off && p.runsOutAt !== null && p.today > p.allowance * 1.5) {
+    const date = localDate(now)
     const warned = await $.store.get(`warned:${date}`)
     if (!warned) {
       await $.store.set(`warned:${date}`, true)
@@ -882,6 +928,13 @@ export const register: Register = (on, options) => {
     $.ui.status(undefined) // clears the plain status line an earlier build pinned; the meter is in the band now
     await registerReview($)
     await registerReport($)
+    if (e.isInteractive && cfg.budgetMode !== 'off') await startTick($, cfg) // a headless run has no band to keep fresh
+    return next(e)
+  })
+
+  // A weekly window moved a whole point mid-turn (a long turn, subagents): share it now, not at the turn end.
+  on('session.measure', async ($, e, next) => {
+    if (e.changed.includes('rateLimits')) await budgetAfterTurn($, cfg)
     return next(e)
   })
 

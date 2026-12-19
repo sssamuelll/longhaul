@@ -1,5 +1,5 @@
 import { test, expect } from 'claude-code/testing'
-import { pace, parseReset } from './budget'
+import { pace, parseReset, settle } from './budget'
 import { buildReport, renderText } from './report'
 
 const resetsAt = new Date(2026, 9, 23, 4, 0).getTime() // a Friday, 04:00
@@ -47,7 +47,7 @@ test('a main turn end sets the meter, the midnight snapshot and one over-pace ev
     const s = stub(on, { percent: 36, now })
     s.store.set('day:2026-10-17', 15) // 21 today against 11 allowed
     await $.turn.complete({ turnId: 't', reason: 'done', answer: '', durationMs: 1, isAborted: false } as never)
-    expect(s.state.get('meter')).toMatchObject({ ctx: 0, hard: 300000, pace: { weekly: 36, today: 21, stale: false } })
+    expect(s.state.get('meter')).toMatchObject({ ctx: 0, hard: 300000, pace: { weekly: 36, today: 21 } })
     expect(s.status).toEqual([]) // the gauges are drawn in the band; the plain status line stays empty
     expect(JSON.stringify([...s.state.values()])).toContain('over-pace')
     expect(s.store.get('warned:2026-10-17')).toBe(true)
@@ -115,4 +115,48 @@ test('with budget_mode off a compaction draws no meter', { options: { budget_mod
   await $.turn.complete({ turnId: 't', reason: 'done', answer: '', durationMs: 1, isAborted: false } as never)
   await compact($)
   expect(s.state.get('meter') ?? null).toBe(null)
+})
+
+// ---- one reading for every window ----
+
+const HOUR = 3_600_000
+const WEEK = 7 * 86_400_000
+const done = ($: any, id: string) => $.turn.complete({ turnId: id, reason: 'done', answer: '', durationMs: 1, isAborted: false } as never)
+
+test('a reading whose week has ended reads as a new week at 0', async () => {
+  const r = { percent: 71, resetsAt, at: resetsAt - HOUR }
+  expect(settle(r, resetsAt - 1)).toEqual(r)
+  expect(settle(r, resetsAt + HOUR)).toEqual({ percent: 0, resetsAt: resetsAt + WEEK, at: resetsAt })
+  expect(settle(r, resetsAt + WEEK + HOUR).resetsAt).toBe(resetsAt + 2 * WEEK)
+})
+
+test('a turn end shares its reading, and a newer one from another window wins while this one has not moved', async ($, on) => {
+  const s = stub(on, { percent: 36, now })
+  await done($, 't')
+  expect(s.store.get('week')).toEqual({ percent: 36, resetsAt, at: now })
+  s.store.set('week', { percent: 41, resetsAt, at: now + 1 }) // another window's response
+  await done($, 't2')
+  expect((s.state.get('meter') as any).pace.weekly).toBe(41)
+  expect(s.store.get('week')).toEqual({ percent: 41, resetsAt, at: now + 1 })
+})
+
+test('past the reset the meter shows the new week, not the old percent', async ($, on) => {
+  const s = stub(on, { percent: 71, now: resetsAt + HOUR }) // this window's last response is from the old week
+  s.store.set('week', { percent: 71, resetsAt, at: resetsAt - HOUR })
+  await done($, 't')
+  expect(s.state.get('meter')).toMatchObject({ pace: { weekly: 0, today: 0, resetsAt: resetsAt + WEEK } })
+  expect(s.store.get('week')).toEqual({ percent: 71, resetsAt, at: resetsAt - HOUR }) // the old reading is not stamped as new
+})
+
+test('a new window draws the shared reading at once and keeps following it', async ($, on) => {
+  const s = stub(on, { percent: 36, now })
+  const ticks: Array<() => void> = []
+  on('session.start', async () => ({ cwd: '/w/p' }))
+  on('tool.register', async () => ({ value: undefined }) as never)
+  on('command.register', async () => ({ value: undefined }) as never)
+  on('clock.every', async (_$: any, e: any) => (ticks.push(e.fn), { value: undefined }) as never)
+  s.store.set('week', { percent: 41, resetsAt, at: now })
+  await $.session.start({ cwd: '/w/p', surface: null, isInteractive: true } as never)
+  expect((s.state.get('meter') as any).pace.weekly).toBe(41)
+  expect(ticks.length).toBe(1)
 })
