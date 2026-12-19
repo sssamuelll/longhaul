@@ -128,7 +128,8 @@ test('what is not understood gets one line that says so', () => {
 
 const DAY = 86_400_000
 const now = new Date(2026, 9, 18, 12, 0).getTime()
-const norm = (p: string): string => p.replace(/\\/g, '/').replace(/^[A-Za-z]:/, '')
+// Drops the drive, and whatever a platform without drives put before it when it resolved the path.
+const norm = (p: string): string => p.replace(/\\/g, '/').replace(/^.*?[A-Za-z]:(?=\/|$)/, '')
 
 // ---- known servers, suggestions and the list ----
 
