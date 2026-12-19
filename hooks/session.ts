@@ -29,7 +29,7 @@ export const markFloorPending = (): void => void (floorPending = true)
 export const notePrompt = (chars: number): void => void (promptChars = chars)
 // ponytail: about 3 characters per token; dense text has fewer, so the measure stays a little high.
 // Attachments are not counted; START_CAP bounds them, and a resumed conversation, for the start load.
-const CHARS_PER_TOKEN = 3
+export const CHARS_PER_TOKEN = 3
 export const START_CAP = 120_000
 // Returns the floor when this step measured one.
 export function measureStep(ctx: number): number | undefined {

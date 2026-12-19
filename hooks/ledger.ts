@@ -32,6 +32,7 @@ export type SessionRecord = {
   mcpCalls: Record<string, number>
   decisions: Decision[]
   compactionLog: CompactionEntry[]
+  trims: { count: number; skills: number; tokens: number; reopened: number } // skills left out after compacting, their estimated size, and how many were opened again
   base?: BaseSnapshot
   root?: string // the session's folder: real path when the lookup gave one, / separators
 }
@@ -59,6 +60,7 @@ export function newRecord(id: string, project: string, now: number, root?: strin
     mcpCalls: {},
     decisions: [],
     compactionLog: [],
+    trims: { count: 0, skills: 0, tokens: 0, reopened: 0 },
     ...(root === undefined ? {} : { root }),
   }
 }
@@ -106,6 +108,7 @@ export function parse(stored: unknown, fresh: SessionRecord): SessionRecord | nu
       rate: Array.isArray(p.rate) ? p.rate : [],
       decisions: Array.isArray(p.decisions) ? p.decisions : [],
       compactionLog: Array.isArray(p.compactionLog) ? p.compactionLog : [],
+      trims: { ...fresh.trims, ...(p.trims && typeof p.trims === 'object' ? p.trims : {}) },
     }
   } catch {
     return null

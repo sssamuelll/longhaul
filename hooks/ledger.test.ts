@@ -161,3 +161,11 @@ test('a stored record keeps a string root and takes the fresh one otherwise', ()
   expect(parse({ ...base, root: '/mine' }, fresh)?.root).toBe('/mine')
   expect(parse(base, fresh)?.root).toBe('/fresh')
 })
+
+test('a record counts the skills left out, and one stored before that reads zeros', () => {
+  const zeros = { count: 0, skills: 0, tokens: 0, reopened: 0 }
+  const fresh = newRecord('s', 'p', 1)
+  expect(fresh.trims).toEqual(zeros)
+  expect(parse({ v: 1, id: 's' }, fresh)?.trims).toEqual(zeros)
+  expect(parse({ v: 1, id: 's', trims: { count: 2, skills: 5 } }, fresh)?.trims).toEqual({ count: 2, skills: 5, tokens: 0, reopened: 0 })
+})

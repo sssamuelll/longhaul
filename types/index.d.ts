@@ -11,8 +11,13 @@ export type Meter = {
   pace: { weekly: number; today: number; allowance: number; resetsAt: number; runsOutAt: number | null } | null
 }
 
+// The skills used in the running session, in memory only. `used`: names used since the last freeze;
+// `keep`: the frozen set the attachment reads (null: pass through); `trimmedLast`: names trimmed at the
+// last compaction, for re-opens; `whole`: tracking saw the whole segment.
+export type SkillTrack = { used: string[]; keep: string[] | null; trimmedLast: string[]; whole: boolean }
+
 declare module 'claude-code' {
   interface PluginState {
-    longhaul: { event: BandEvent | null; meter: Meter | null }
+    longhaul: { event: BandEvent | null; meter: Meter | null; skills: SkillTrack | null }
   }
 }
