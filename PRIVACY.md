@@ -13,15 +13,18 @@ longhaul runs entirely on your machine. It makes no network calls, sends no tele
 - **The name of each MCP server Claude Code is about to connect, and the plugin it comes from**, when `mcp_mode` is `on`, to compare it with your rules.
 - **The session's project folder**, and where that folder really is on disk, since one folder can have two spellings. The same lookup runs for a full path you type into a rule. It is one file-system lookup each time, and no file is opened.
 - **Those memory files**, to count their lines and find long lines repeated across them. Their contents are not kept.
+- **The skills Claude opens**, by name, to know which ones the current work uses.
+- **The skills Claude Code attaches again after a compaction**, to find each skill's part of the text. The parts of skills not used since the previous compaction, and not named in `keep_skills`, are replaced by one line naming them; with `trim_mode` `off` the text is passed on unchanged. The text is never kept.
 - **The rules file you name in `rules_file`**, if you set one.
 
 ## What it keeps
 
 No files. Everything it keeps is in the storage Claude Code gives each plugin:
 
-- One record per session: the project folder's full path, token counts and estimated costs, limit percentages over time, how many calls went to each MCP server, compactions (when, why, size before and after), handoff outcomes with the rule ids that matched and the files the subagent touched, and the context estimate (paths, line counts, token estimates). Records older than 21 days are deleted.
+- One record per session: the project folder's full path, token counts and estimated costs, limit percentages over time, how many calls went to each MCP server, compactions (when, why, size before and after), handoff outcomes with the rule ids that matched and the files the subagent touched, and the context estimate (paths, line counts, token estimates), and how many skills were left out after compacting, their estimated size and how many were opened again. Records older than 21 days are deleted.
 - Your MCP rules: for each server, the folder names and paths in its rule (stored as real paths when the folder exists). A rule stays until you remove it.
 - A few dates, so a heads-up shows at most once a day or once a week.
+- While a session runs, the names of the skills used in it. They are not kept after it ends.
 
 ## What it runs
 
