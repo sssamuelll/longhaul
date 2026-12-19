@@ -106,6 +106,8 @@ Six jobs. The guard and classifier have three modes each: `auto` acts, `ask` ask
 | `budget_mode` | `auto` | `auto`, `off` |
 | `health_mode` | `auto` | `auto`, `off` |
 | `mcp_mode` | `off` | `off`, `on` |
+| `trim_mode` | `auto` | `auto`, `off`. After a compaction, Claude Code attaches every skill used in the session again. `auto` brings back in full only the skills used since the previous compaction and those in `keep_skills`, and names the rest on one line; `off` leaves the attachment as it is. |
+| `keep_skills` | `superpowers:*` | skill names separated by commas. Skills never left out after a compaction. A name ending in `*` keeps every skill that starts with it. |
 | `soft_limit` | `150000` | 100000 to 1000000 tokens |
 | `hard_limit` | `300000` | 100000 to 1000000 tokens, higher than `soft_limit` |
 | `rules_file` | empty | absolute path to a JSON file of classifier rules |

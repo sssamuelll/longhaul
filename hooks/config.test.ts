@@ -6,6 +6,7 @@ test('defaults', async () => {
     guardMode: 'auto', classifierMode: 'auto', budgetMode: 'auto',
     healthMode: 'auto', mcpMode: 'off',
     softLimit: 150000, hardLimit: 300000, rulesFile: '',
+    trimMode: 'auto', keepSkills: ['superpowers:*'],
   })
 })
 test('soft limit is clamped', async () => {
@@ -28,4 +29,14 @@ test('mcp_mode is on only when set to on', async () => {
   expect(readConfig({}).mcpMode).toBe('off')
   expect(readConfig({ mcp_mode: 'on' }).mcpMode).toBe('on')
   expect(readConfig({ mcp_mode: 'auto' }).mcpMode).toBe('off')
+})
+test('trim_mode is auto unless set to off', async () => {
+  expect(readConfig({}).trimMode).toBe('auto')
+  expect(readConfig({ trim_mode: 'off' }).trimMode).toBe('off')
+  expect(readConfig({ trim_mode: 'ask' }).trimMode).toBe('auto')
+})
+test('keep_skills is a comma-separated list, superpowers:* when unset', async () => {
+  expect(readConfig({}).keepSkills).toEqual(['superpowers:*'])
+  expect(readConfig({ trim_mode: 'off', keep_skills: 'saver, superpowers:*' }).keepSkills).toEqual(['saver', 'superpowers:*'])
+  expect(readConfig({ keep_skills: '' }).keepSkills).toEqual([])
 })

@@ -1,3 +1,5 @@
+import { parseKeepSkills } from './skills'
+
 export type Mode = 'auto' | 'ask' | 'off'
 export type Config = {
   guardMode: Mode
@@ -8,6 +10,8 @@ export type Config = {
   softLimit: number
   hardLimit: number
   rulesFile: string
+  trimMode: 'auto' | 'off'
+  keepSkills: string[]
 }
 
 const MIN = 100000
@@ -32,5 +36,7 @@ export function readConfig(options: Record<string, unknown>): Config {
     softLimit,
     hardLimit,
     rulesFile: typeof options.rules_file === 'string' ? options.rules_file.trim() : '',
+    trimMode: pick(options.trim_mode, ['auto', 'off'], 'auto'),
+    keepSkills: parseKeepSkills(options.keep_skills),
   }
 }
