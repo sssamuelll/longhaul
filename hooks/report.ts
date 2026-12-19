@@ -193,9 +193,18 @@ export function buildReport(
       .map((r) => [r, log.filter((e) => e.reason === r).length] as const)
       .filter(([, n]) => n > 0)
     compLines.push({ kind: 'text', text: `${plural(log.length, 'compaction')}: ${by.map(([r, n]) => `${n} ${REASON_LABEL[r]}`).join(', ')}.` })
-    const sized = log.filter((e) => typeof e.before === 'number' && typeof e.after === 'number')
-    if (sized.length)
-      compLines.push({ kind: 'text', text: `Typically ${k(median(sized.map((e) => e.before as number)))} down to ${k(median(sized.map((e) => e.after as number)))}.` })
+    const landed = log.filter((e) => typeof e.before === 'number' && typeof e.landed === 'number')
+    const sized = landed.length ? landed : log.filter((e) => typeof e.before === 'number' && typeof e.after === 'number')
+    if (sized.length) {
+      const down = k(median(sized.map((e) => (landed.length ? e.landed : e.after) as number)))
+      compLines.push({
+        kind: 'text',
+        text: `Typically ${k(median(sized.map((e) => e.before as number)))} down to ${down}${landed.length ? '' : " (Claude Code's figure, the summary only)"}.`,
+      })
+    }
+    const trims = week.reduce((s, r) => ({ skills: s.skills + r.trims.skills, tokens: s.tokens + r.trims.tokens, reopened: s.reopened + r.trims.reopened }), { skills: 0, tokens: 0, reopened: 0 })
+    if (trims.skills > 0)
+      compLines.push({ kind: 'text', text: `Skills left out after compacting: ${trims.skills}, about ${k(trims.tokens)} tokens; ${trims.reopened} opened again.` })
     const hard = week.filter((r) => r.compactionLog.some((e) => e.reason === 'hard-limit')).length
     if (hard) compLines.push({ kind: 'text', text: `${plural(hard, 'session')} reached the hard limit.` })
   }

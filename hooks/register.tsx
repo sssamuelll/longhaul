@@ -1,10 +1,11 @@
 import type { EngineInterface, Register } from 'claude-code'
-import type { BandEvent, Meter } from '../types/index'
+import type { BandEvent, Meter, SkillTrack } from '../types/index'
 import { readConfig, type Config } from './config'
+import { trimSkills, keptByPattern } from './skills'
 import { contextOf } from './prices'
 import { KEEP_LIST, REASON_LABEL, withKeepList, buildCompactInstructions, setSoftLimit, getSoftLimit, declineAsk, resetDeclines, clearHardDecline, declines, isSelfCompacting, setSelfCompacting, type Compacted, type CompactContext } from './compact'
-import { lastMainCtx, setMainCtx, setCompactPending, isCompactPending, setFloor, takeAboveSoftLog, newEpoch, epoch, peekRecord, setRecord, getFloor, getEpochFiles, addEpochFiles, clearEpochFiles, getStartCtx, addInstructionParts, getInstructionParts, markFloorPending, notePrompt, measureStep } from './session'
-import { emptyFacts, observeTool, isTaskDone, isNewTask, guardDecision, type TurnFacts } from './guard'
+import { lastMainCtx, setMainCtx, setCompactPending, isCompactPending, setFloor, takeAboveSoftLog, newEpoch, epoch, peekRecord, setRecord, getFloor, getEpochFiles, addEpochFiles, clearEpochFiles, getStartCtx, addInstructionParts, getInstructionParts, markFloorPending, notePrompt, measureStep, getSegment, CHARS_PER_TOKEN } from './session'
+import { emptyFacts, observeTool, isTaskDone, isNewTask, guardDecision, growthPerStep, type TurnFacts } from './guard'
 import { addStep, capRecord, lastActivity, newRecord, KEEP_DAYS, parse, projectOf, totalCost, MAX_RATE, SESSION_PREFIX, type CompactReason, type SessionRecord } from './ledger'
 import { SEP, NOTICE_MCP, WEEK_KEY, localDate, parseReset, pace, asReading, settle, type Pace, type Reading } from './budget'
 import { eventText, meterSegs } from './band'
@@ -29,6 +30,8 @@ let pending: Promise<SessionRecord> | null = null
 let pendingId = ''
 let lastOwn = '' // this session's last own weekly reading, as percent@resetsAt
 let ticker: { cancel: () => void } | null = null
+let loggedUnparsed = false // the skills attachment that could not be read is noted once per session
+let trimCounted = false // the trim of the current freeze is already counted; a freeze clears it
 
 const TICK = 60_000 // how often an idle window looks at the shared weekly reading
 
@@ -219,6 +222,107 @@ async function clearBandOnPrompt($: EngineInterface): Promise<void> {
   await setEvent($, null)
 }
 
+// ---- the skills used ----
+
+async function readSkills($: EngineInterface): Promise<SkillTrack | null> {
+  const s = await $.state.get({ plugin: 'longhaul', key: 'skills' })
+  return s.value ?? null
+}
+
+async function writeSkills($: EngineInterface, t: SkillTrack): Promise<void> {
+  await $.state.set({ plugin: 'longhaul', key: 'skills' }, t)
+}
+
+// A session with no track yet starts one; it saw the whole conversation only when that is still empty (a resumed one is not).
+async function startSkills($: EngineInterface): Promise<void> {
+  try {
+    if (await readSkills($)) return
+    await writeSkills($, { used: [], keep: null, trimmedLast: [], whole: (await $.session.messages()).length === 0 })
+  } catch (err) {
+    fail($, 'skills start', err)
+  }
+}
+
+async function clearSkills($: EngineInterface): Promise<void> {
+  trimCounted = false
+  try {
+    await writeSkills($, { used: [], keep: null, trimmedLast: [], whole: true })
+  } catch (err) {
+    fail($, 'skills clear', err)
+  }
+}
+
+// What a freeze replaced, kept so a compaction that did not happen can put it back.
+type Thawed = { before: SkillTrack; counted: boolean } | null
+
+// A compaction is starting: the names used so far become the set the attachment reads.
+async function freezeSkills($: EngineInterface, cfg: Config): Promise<Thawed> {
+  if (cfg.trimMode === 'off') return null
+  const counted = trimCounted
+  trimCounted = false
+  try {
+    const t = await readSkills($)
+    if (!t) return null
+    await writeSkills($, { used: [], keep: t.whole ? t.used : null, trimmedLast: [], whole: true })
+    return { before: t, counted }
+  } catch (err) {
+    fail($, 'skills freeze', err)
+    return null
+  }
+}
+
+// The compaction threw or was skipped: nothing was summarised, so the set is what it was before the freeze.
+// A skill used while it ran is kept too.
+async function restoreSkills($: EngineInterface, thawed: Thawed): Promise<void> {
+  if (!thawed) return
+  try {
+    const now = await readSkills($)
+    const since = now ? now.used.filter((n) => !thawed.before.used.includes(n)) : []
+    await writeSkills($, { ...thawed.before, used: [...thawed.before.used, ...since] })
+    trimCounted = thawed.counted
+  } catch (err) {
+    fail($, 'skills restore', err)
+  }
+}
+
+async function noteSkillUsed($: EngineInterface, cfg: Config, skill: string): Promise<void> {
+  if (cfg.trimMode === 'off') return
+  try {
+    const t = await readSkills($)
+    if (!t) return
+    const used = t.used.includes(skill) ? t.used : [...t.used, skill]
+    const reopened = t.trimmedLast.includes(skill)
+    await writeSkills($, { ...t, used, trimmedLast: reopened ? t.trimmedLast.filter((n) => n !== skill) : t.trimmedLast })
+    if (reopened) (await current($)).trims.reopened++
+  } catch (err) {
+    fail($, 'skill used', err)
+  }
+}
+
+// The attachment Claude Code adds after a compaction: the skills not kept become one line. Anything unexpected passes on unchanged.
+async function trimAttachment($: EngineInterface, cfg: Config, text: string): Promise<string | undefined> {
+  const t = await readSkills($)
+  if (!t || t.keep === null) return undefined
+  const keep = t.keep
+  const r = trimSkills(text, (n) => keep.includes(n) || keptByPattern(n, cfg.keepSkills))
+  if (r.kind === 'unparsed') {
+    if (!loggedUnparsed) {
+      loggedUnparsed = true
+      $.ui.log('longhaul: could not read the skills attachment; passed it on unchanged', { to: 'debug' })
+    }
+    return undefined
+  }
+  if (r.kind === 'unchanged') return undefined
+  if (trimCounted) return r.text // a retried request for the same compaction: counted and recorded once
+  trimCounted = true
+  await writeSkills($, { ...t, trimmedLast: r.trimmed })
+  const rec = await current($)
+  rec.trims.count++
+  rec.trims.skills += r.trimmed.length
+  rec.trims.tokens += Math.round(r.removedChars / CHARS_PER_TOKEN)
+  return r.text
+}
+
 // ---- compaction ----
 
 function snapshotCompactContext(reason?: CompactReason): CompactContext {
@@ -276,14 +380,20 @@ async function afterCompact($: EngineInterface, trigger: string, r: Compacted, r
     await setEvent($, { kind: 'compacted', before: r.tokensBefore, after: r.tokensAfter })
 }
 
-async function compactNow($: EngineInterface, reason: CompactReason, ctx?: CompactContext): Promise<void> {
+// The mod's own $.session.compact does not reach its own session.compact hook, so the set is frozen here.
+async function compactNow($: EngineInterface, cfg: Config, reason: CompactReason, ctx?: CompactContext): Promise<void> {
+  const thawed = await freezeSkills($, cfg)
   setSelfCompacting(true)
   let r: Compacted
   try {
     r = await $.session.compact({ instructions: buildCompactInstructions({ ...ctx, reason }) })
+  } catch (err) {
+    await restoreSkills($, thawed)
+    throw err
   } finally {
     setSelfCompacting(false)
   }
+  if (r.skip !== undefined) await restoreSkills($, thawed)
   await afterCompact($, 'plugin', r, reason)
 }
 
@@ -652,6 +762,7 @@ function resetGuard(): void {
   resetDeclines()
   clearHardDecline()
   resetHandoff()
+  loggedUnparsed = false
 }
 
 // Turn end, main loop: compact or ask once the task is done, or at the hard limit.
@@ -663,6 +774,7 @@ async function atTurnEnd($: EngineInterface, cfg: Config): Promise<string> {
     ctx: lastMainCtx,
     floor: getFloor(),
     startCtx: getStartCtx(),
+    growth: growthPerStep(lastMainCtx, getSegment().start, getSegment().steps),
     soft: cfg.softLimit,
     hard: cfg.hardLimit,
     at: 'turn-end',
@@ -675,15 +787,15 @@ async function atTurnEnd($: EngineInterface, cfg: Config): Promise<string> {
     const ep = epoch()
     const reason: CompactReason = lastMainCtx >= cfg.hardLimit ? 'hard-limit' : 'task-done' // decided now, not when the timer fires
     const snap = snapshotCompactContext(reason)
-    $.clock.after(0, () => void compactTimer($, ep, reason, snap))
+    $.clock.after(0, () => void compactTimer($, cfg, ep, reason, snap))
   }
   return act
 }
 
-async function compactTimer($: EngineInterface, ep: number, reason: CompactReason, ctx?: CompactContext): Promise<void> {
+async function compactTimer($: EngineInterface, cfg: Config, ep: number, reason: CompactReason, ctx?: CompactContext): Promise<void> {
   if (ep !== epoch()) return
   try {
-    await compactNow($, reason, ctx)
+    await compactNow($, cfg, reason, ctx)
   } catch (err) {
     setCompactPending(true) // the next prompt compacts first
     fail($, 'compact at turn end', err)
@@ -691,10 +803,10 @@ async function compactTimer($: EngineInterface, ep: number, reason: CompactReaso
 }
 
 // Interactive new-task prompt: the hook has already returned { drop }; compact, then send the text again.
-async function compactThenSubmit($: EngineInterface, text: string, ep: number, reason: CompactReason, ctx?: CompactContext): Promise<void> {
+async function compactThenSubmit($: EngineInterface, cfg: Config, text: string, ep: number, reason: CompactReason, ctx?: CompactContext): Promise<void> {
   if (ep !== epoch()) return
   try {
-    await compactNow($, reason, ctx)
+    await compactNow($, cfg, reason, ctx)
   } catch (err) {
     fail($, 'compact before prompt', err)
   }
@@ -727,6 +839,7 @@ async function atPrompt($: EngineInterface, cfg: Config, text: string, canDrop: 
         ctx: lastMainCtx,
         floor: getFloor(),
         startCtx: getStartCtx(),
+        growth: growthPerStep(lastMainCtx, getSegment().start, getSegment().steps),
         soft: cfg.softLimit,
         hard: cfg.hardLimit,
         at: 'prompt',
@@ -742,7 +855,7 @@ async function atPrompt($: EngineInterface, cfg: Config, text: string, canDrop: 
   if (act !== 'compact-before-prompt' || !isInteractive || !canDrop) return undefined
   const ep = epoch()
   const reason: CompactReason = waiting ? 'retry' : lastMainCtx >= cfg.hardLimit ? 'hard-limit' : 'new-task'
-  $.clock.after(0, () => void compactThenSubmit($, text, ep, reason, { ...prevSnap, reason, nextPrompt: text }))
+  $.clock.after(0, () => void compactThenSubmit($, cfg, text, ep, reason, { ...prevSnap, reason, nextPrompt: text }))
   return 'longhaul: compacting before the new task'
 }
 
@@ -770,7 +883,7 @@ export const register: Register = (on, options) => {
             label="Compact now"
             onPress={async () => {
               try {
-                await compactNow($, 'button', snapshotCompactContext('button'))
+                await compactNow($, cfg, 'button', snapshotCompactContext('button'))
                 const now = await readEvent($)
                 if (now?.kind === 'ask-compact') await setEvent($, null)
               } catch (err) {
@@ -813,6 +926,8 @@ export const register: Register = (on, options) => {
           const ctx = contextOf(r.usage)
           setMainCtx(ctx)
           const floor = measureStep(ctx)
+          const last = rec.compactionLog.at(-1)
+          if (floor !== undefined && last && last.landed === undefined) last.landed = ctx
           if (floor !== undefined && floor > cfg.softLimit && takeAboveSoftLog())
             $.ui.log('the conversation is still above the soft limit after compacting; raise soft_limit or trim CLAUDE.md and MCP servers', { to: 'transcript' })
         }
@@ -864,6 +979,26 @@ export const register: Register = (on, options) => {
       addInstructionParts(instructionParts(e.text))
     } catch (err) {
       fail($, 'server instructions', err)
+    }
+    return next(e)
+  })
+
+  // The skills Claude opens, by name as the attachment spells them (the Skill tool and /name both raise this).
+  on('skill.prompt', async ($, e, next) => {
+    const r = await next(e)
+    await noteSkillUsed($, cfg, e.skill)
+    return r
+  })
+
+  // After a compaction Claude Code attaches the skills used again: the ones not used since the last compaction become one line.
+  // The text is read in memory and never kept; a subagent's, or anything unexpected, passes on unchanged.
+  on('prompt.attachment', { type: 'invoked_skills' }, async ($, e, next) => {
+    if (e.agentId || cfg.trimMode === 'off') return next(e)
+    try {
+      const text = await trimAttachment($, cfg, e.text)
+      if (text !== undefined) return next({ ...e, text })
+    } catch (err) {
+      fail($, 'skills attachment', err)
     }
     return next(e)
   })
@@ -928,6 +1063,7 @@ export const register: Register = (on, options) => {
     $.ui.status(undefined) // clears the plain status line an earlier build pinned; the meter is in the band now
     await registerReview($)
     await registerReport($)
+    await startSkills($) // not cleared here: session.start runs again when the mod is reloaded
     if (e.isInteractive && cfg.budgetMode !== 'off') await startTick($, cfg) // a headless run has no band to keep fresh
     return next(e)
   })
@@ -967,11 +1103,19 @@ export const register: Register = (on, options) => {
 
   on('session.compact', async ($, e, next) => {
     if (e.agentId || isSelfCompacting()) return next(e) // a subagent's, or the mod's own: no keep-list, not counted here
+    const thawed = await freezeSkills($, cfg) // the mod's own compaction froze the set in compactNow
     const reason: CompactReason | undefined = e.trigger === 'manual' || e.trigger === 'auto' ? e.trigger : undefined
     // Claude Code's own compaction at or past the hard limit lands mid-task, like ours there;
     // below it, it is idle compaction or a small auto-compact window.
     const kind = e.trigger === 'auto' && lastMainCtx >= cfg.hardLimit ? 'hard-limit' : reason
-    const r = await next({ ...e, instructions: withKeepList(e.instructions, snapshotCompactContext(kind)) })
+    let r: Compacted
+    try {
+      r = await next({ ...e, instructions: withKeepList(e.instructions, snapshotCompactContext(kind)) })
+    } catch (err) {
+      await restoreSkills($, thawed)
+      throw err
+    }
+    if (r.skip !== undefined) await restoreSkills($, thawed)
     try {
       await afterCompact($, e.trigger, r, reason)
     } catch (err) {
@@ -988,7 +1132,10 @@ export const register: Register = (on, options) => {
     } catch (err) {
       fail($, 'session.end', err)
     }
-    if (e.reason === 'clear') resetGuard()
+    if (e.reason === 'clear') {
+      resetGuard()
+      await clearSkills($)
+    }
     return r
   })
 }

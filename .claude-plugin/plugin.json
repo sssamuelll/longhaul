@@ -1,6 +1,6 @@
 {
   "name": "longhaul",
-  "version": "0.3.2",
+  "version": "0.4.0",
   "author": {
     "name": "Samuel Ballesteros"
   },
@@ -70,6 +70,22 @@
         "off",
         "on"
       ]
+    },
+    "trim_mode": {
+      "type": "string",
+      "title": "Skill trim",
+      "description": "After a compaction, Claude Code attaches every skill used in the session again. auto keeps in full the skills used since the previous compaction and those in keep_skills, and names the rest on one line. off leaves the attachment as it is.",
+      "default": "auto",
+      "options": [
+        "auto",
+        "off"
+      ]
+    },
+    "keep_skills": {
+      "type": "string",
+      "title": "Skills always kept",
+      "description": "Skills never left out after a compaction, separated by commas. A name ending in * matches every skill that starts with it.",
+      "default": "superpowers:*"
     },
     "soft_limit": {
       "type": "number",

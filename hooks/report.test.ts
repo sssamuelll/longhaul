@@ -188,7 +188,28 @@ test('Compactions section: counts by reason, medians, hard-limit sessions; empty
   const t = renderText(buildReport([a, b], now, []))
   const sec = t.slice(t.indexOf('Compactions'), t.indexOf('Fix first'))
   expect(sec).toContain('4 compactions: 2 task finished, 1 hard limit, 1 Claude Code auto-compact.')
-  expect(sec).toContain('Typically 300k down to 40k.')
+  expect(sec).toContain("Typically 300k down to 40k (Claude Code's figure, the summary only).") // records from before landings were measured
   expect(sec).toContain('1 session reached the hard limit.')
   expect(renderText(buildReport([mk('c')], now, []))).toContain('No compactions this week.')
+})
+
+test('Compactions section: a measured landing replaces the summary size, and only measured entries count', async () => {
+  const at = { rate: [[resets - 2 * DAY, 30, 1]] as SessionRecord['rate'], weekResetsAt: new Date(resets).toISOString() }
+  const e = (before: number, after: number, landed?: number) => ({ at: 1, trigger: 'plugin' as const, reason: 'task-done' as const, before, after, ...(landed ? { landed } : {}) })
+  const a = mk('a', { ...at, compactionLog: [e(300_000, 45_000, 118_000), e(500_000, 60_000)] })
+  const sec = renderText(buildReport([a], now, []))
+  expect(sec).toContain('Typically 300k down to 118k.')
+  expect(sec).not.toContain("Claude Code's figure")
+})
+
+test('Compactions section: the skills left out after compacting, after the typical size', async () => {
+  const at = { rate: [[resets - 2 * DAY, 30, 1]] as SessionRecord['rate'], weekResetsAt: new Date(resets).toISOString() }
+  const log = [{ at: 1, trigger: 'plugin' as const, reason: 'task-done' as const, before: 300_000, after: 45_000, landed: 118_000 }]
+  const a = mk('a', { ...at, compactionLog: log, trims: { count: 5, skills: 30, tokens: 70_000, reopened: 1 } })
+  const b = mk('b', { ...at, compactionLog: log, trims: { count: 4, skills: 11, tokens: 26_400, reopened: 2 } })
+  const t = renderText(buildReport([a, b], now, []))
+  const line = 'Skills left out after compacting: 41, about 96k tokens; 3 opened again.'
+  expect(t).toContain(line)
+  expect(t.indexOf(line)).toBeGreaterThan(t.indexOf('Typically 300k down to 118k.'))
+  expect(renderText(buildReport([mk('c', { ...at, compactionLog: log })], now, []))).not.toContain('Skills left out')
 })
