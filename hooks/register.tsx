@@ -252,15 +252,36 @@ async function clearSkills($: EngineInterface): Promise<void> {
   }
 }
 
+// What a freeze replaced, kept so a compaction that did not happen can put it back.
+type Thawed = { before: SkillTrack; counted: boolean } | null
+
 // A compaction is starting: the names used so far become the set the attachment reads.
-async function freezeSkills($: EngineInterface, cfg: Config): Promise<void> {
-  if (cfg.trimMode === 'off') return
+async function freezeSkills($: EngineInterface, cfg: Config): Promise<Thawed> {
+  if (cfg.trimMode === 'off') return null
+  const counted = trimCounted
   trimCounted = false
   try {
     const t = await readSkills($)
-    if (t) await writeSkills($, { used: [], keep: t.whole ? t.used : null, trimmedLast: [], whole: true })
+    if (!t) return null
+    await writeSkills($, { used: [], keep: t.whole ? t.used : null, trimmedLast: [], whole: true })
+    return { before: t, counted }
   } catch (err) {
     fail($, 'skills freeze', err)
+    return null
+  }
+}
+
+// The compaction threw or was skipped: nothing was summarised, so the set is what it was before the freeze.
+// A skill used while it ran is kept too.
+async function restoreSkills($: EngineInterface, thawed: Thawed): Promise<void> {
+  if (!thawed) return
+  try {
+    const now = await readSkills($)
+    const since = now ? now.used.filter((n) => !thawed.before.used.includes(n)) : []
+    await writeSkills($, { ...thawed.before, used: [...thawed.before.used, ...since] })
+    trimCounted = thawed.counted
+  } catch (err) {
+    fail($, 'skills restore', err)
   }
 }
 
@@ -361,14 +382,18 @@ async function afterCompact($: EngineInterface, trigger: string, r: Compacted, r
 
 // The mod's own $.session.compact does not reach its own session.compact hook, so the set is frozen here.
 async function compactNow($: EngineInterface, cfg: Config, reason: CompactReason, ctx?: CompactContext): Promise<void> {
-  await freezeSkills($, cfg)
+  const thawed = await freezeSkills($, cfg)
   setSelfCompacting(true)
   let r: Compacted
   try {
     r = await $.session.compact({ instructions: buildCompactInstructions({ ...ctx, reason }) })
+  } catch (err) {
+    await restoreSkills($, thawed)
+    throw err
   } finally {
     setSelfCompacting(false)
   }
+  if (r.skip !== undefined) await restoreSkills($, thawed)
   await afterCompact($, 'plugin', r, reason)
 }
 
@@ -1078,12 +1103,19 @@ export const register: Register = (on, options) => {
 
   on('session.compact', async ($, e, next) => {
     if (e.agentId || isSelfCompacting()) return next(e) // a subagent's, or the mod's own: no keep-list, not counted here
-    await freezeSkills($, cfg) // the mod's own compaction froze the set in compactNow
+    const thawed = await freezeSkills($, cfg) // the mod's own compaction froze the set in compactNow
     const reason: CompactReason | undefined = e.trigger === 'manual' || e.trigger === 'auto' ? e.trigger : undefined
     // Claude Code's own compaction at or past the hard limit lands mid-task, like ours there;
     // below it, it is idle compaction or a small auto-compact window.
     const kind = e.trigger === 'auto' && lastMainCtx >= cfg.hardLimit ? 'hard-limit' : reason
-    const r = await next({ ...e, instructions: withKeepList(e.instructions, snapshotCompactContext(kind)) })
+    let r: Compacted
+    try {
+      r = await next({ ...e, instructions: withKeepList(e.instructions, snapshotCompactContext(kind)) })
+    } catch (err) {
+      await restoreSkills($, thawed)
+      throw err
+    }
+    if (r.skip !== undefined) await restoreSkills($, thawed)
     try {
       await afterCompact($, e.trigger, r, reason)
     } catch (err) {
