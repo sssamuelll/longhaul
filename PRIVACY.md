@@ -21,7 +21,7 @@ longhaul runs entirely on your machine. It makes no network calls, sends no tele
 
 No files. Everything it keeps is in the storage Claude Code gives each plugin:
 
-- One record per session: the project folder's full path, token counts and estimated costs, limit percentages over time, how many calls went to each MCP server, compactions (when, why, size before and after), handoff outcomes with the rule ids that matched and the files the subagent touched, and the context estimate (paths, line counts, token estimates), and how many skills were left out after compacting, their estimated size and how many were opened again. Records older than 21 days are deleted.
+- One record per session: the project folder's full path, token counts and estimated costs, limit percentages over time, how many calls went to each MCP server, compactions (when, why, size before and after, how many skills were left out, their estimated size and how many were opened again), handoff outcomes with the rule ids that matched and the files the subagent touched, and the context estimate (paths, line counts, token estimates). Records older than 21 days are deleted.
 - Your MCP rules: for each server, the folder names and paths in its rule (stored as real paths when the folder exists). A rule stays until you remove it.
 - A few dates, so a heads-up shows at most once a day or once a week.
 - While a session runs, the names of the skills used in it. They are not kept after it ends.
