@@ -1,0 +1,15 @@
+{
+  "name": "longhaul",
+  "version": "0.4.0",
+  "description": "Track weekly usage, keep context small and spot work a smaller model can do.",
+  "license": "MIT",
+  "skills": "./codex/skills/",
+  "hooks": "./codex/hooks.json",
+  "mcpServers": "./codex/mcp.json",
+  "interface": {
+    "displayName": "Longhaul",
+    "shortDescription": "Context and weekly usage in the Codex status line",
+    "category": "Developer Tools",
+    "brandColor": "#4FBFAF"
+  }
+}

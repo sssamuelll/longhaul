@@ -35,6 +35,8 @@ Answer `y` to add the marketplace, then pick a scope. From a shell:
 claude plugin install longhaul --marketplace sssamuelll/longhaul
 ```
 
+For Codex CLI, see [Install Longhaul in Codex](codex/README.md). Codex handles automatic compaction. Longhaul adds the usage meter, reports, handoff suggestions and folder rules.
+
 In Google Antigravity (`agy`), with Python 3 on `PATH`:
 
 ```
@@ -141,7 +143,7 @@ Type the server's name as `/mcp` lists it, without quotes even when it has space
 
 ## Privacy
 
-Everything stays on your machine. The mod makes no network calls and sends no telemetry. The decision log never stores prompt text. Its records live in the storage Claude Code gives each plugin. [PRIVACY.md](PRIVACY.md) lists everything it reads and writes.
+Longhaul makes no network calls and sends no telemetry. Claude Code stores its own plugin records. The Codex adapter reads existing local session logs. Reports requested in a chat reach the model through the host. [PRIVACY.md](PRIVACY.md) lists what each version reads and writes.
 
 ## What it can't do
 
@@ -158,7 +160,7 @@ Everything stays on your machine. The mod makes no network calls and sends no te
 - **Some connections never reach the hook.** A headless plugin install, sync or reload connects the servers it brings without asking. A plugin that connects its own server by itself asks under its own key, and a rule stored under the `/mcp` name does not match it.
 - **A path saved while its folder was missing is compared as typed.** A typed path is stored as the folder's real path, and a rule matches the session's folder under either spelling. If the folder did not exist when the rule was saved, only the typed spelling is there. If the folder appears later under another spelling, `here` adds it.
 - **Two servers whose names differ only in punctuation count as one.** A rule for `my.server` is also a rule for `my_server`.
-- **MCP rules need Claude Code.** The Antigravity hook has no `mcp` command and holds no server.
+- **MCP rules depend on the host.** Claude Code applies them when a session starts. In Codex, start the session with `longhaul run`. The Antigravity hook has no `mcp` command and holds no server.
 - **A skill left out is out of the context.** Claude sees only its name on the line, and follows it again only after opening it. Put the skills you always want in full into `keep_skills`.
 
 ## Works well with
