@@ -7,8 +7,8 @@ export const k = n => n >= 1000000 ? (n / 1000000).toFixed(1) + 'M' : n >= 1000 
 const percent = n => Math.round(n) + '%'
 const text = (value, color) => ({ type: 'text', props: { color }, children: [value] })
 const gauge = fraction => {
-  const count = Math.max(0, Math.min(5, Math.round(5 * fraction)))
-  return '━'.repeat(count) + '┄'.repeat(5 - count)
+  const count = Math.max(0, Math.min(4, Math.round(4 * fraction)))
+  return '━'.repeat(count) + '┄'.repeat(4 - count)
 }
 
 // A week can start in either slot. Never extrapolate this week's use from token counts.
@@ -88,8 +88,11 @@ export function render(state, config, now = Date.now()) {
   const thread = state?.thread
   const name = label(thread?.model?.display_name || thread?.model?.id) || 'Codex'
   const reasoning = label(thread?.model?.reasoning_level)
-  const children = [text([name, reasoning].filter(Boolean).join(' '), 'status-model')]
-  if (thread?.workspace?.cwd) children.push(text(project(thread.workspace.cwd), 'status-path'))
+  const metadata = [text([name, reasoning].filter(Boolean).join(' '), 'status-model')]
+  if (thread?.workspace?.cwd) metadata.push(text(project(thread.workspace.cwd), 'status-path'))
+  const children = []
+  const note = idleNotice(thread, config, now)
+  let hasBudget = false
   if (config.budget_mode !== 'off') {
     const ctx = thread?.usage?.context
     const used = pos(ctx?.used_tokens)
@@ -105,15 +108,18 @@ export function render(state, config, now = Date.now()) {
     const previous = !live && thread?.id && Array.isArray(windows) && !windows.length
     const p = live || previous ? budget(baseline(now, live?.resetsAt), now, live || null) : null
     if (p) {
+      hasBudget = true
       const parts = budgetLine(p)
       children.push(text(gauge(p.weekly/100) + (live ? ' ' : ' last reading · ') + parts[0], '#A58AE8'))
       if (p.today != null) {
         children.push(text(gauge(p.today / Math.max(0.01,p.allowance)) + ' ' + parts[1], '#D6B16E'))
       }
-      children.push(text(parts.at(-1), 'status-metadata'))
+      if (!note) children.push(text(parts.at(-1), 'status-metadata'))
     }
   }
-  const note = idleNotice(thread, config, now)
   if (note) children.push(text(note,'status-progress'))
-  return { type: 'row', props: { gap: 2, wrap: 'wrap', rowGap: 0 }, children }
+  // The TUI can clip the row at terminal width. Keep today's reading ahead of long paths.
+  if (hasBudget || note) children.push(...metadata)
+  else children.unshift(...metadata)
+  return { type: 'row', props: { gap: 1, wrap: 'wrap', rowGap: 0 }, children }
 }

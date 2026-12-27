@@ -76,3 +76,16 @@ test('MCP never executes a shell, accepts paths or exposes a mutating action', t
   assert.equal(c.error.code,-32601)
   assert.equal(d.error.code,-32602)
 })
+test('all three readings and the pace fit before the workspace name in an 80-column terminal',t=>{
+  const {run}=fixture(t)
+  const data=state([{limit_id:'codex',primary_limit:{window_minutes:10080,used_percent:14,
+    resets_at:Math.floor(Date.now()/1000)+7*86400-10}}])
+  data.thread.workspace.cwd = '/work/a-very-long-project-name'
+  data.thread.model.display_name = 'GPT-6.3 Astra'
+  data.thread.model.reasoning_level = 'persistent'
+  const [reply] = call(run,footer(data))
+  const row=tree(reply)
+  const visible=row.children.map(rendered).join(' '.repeat(row.props.gap)).slice(0,74)
+  assert.match(visible,/ctx 142k\/233k.*week 14%.*today 14%\/\d+%.*resets \w{3}/)
+  assert.match(rendered(row),/GPT-6.3 Astra.*a-very-long-project-name/)
+})
