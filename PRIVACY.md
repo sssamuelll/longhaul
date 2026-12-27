@@ -1,8 +1,20 @@
 # Privacy
 
-longhaul runs entirely on your machine. It makes no network calls, sends no telemetry and has no server, so nothing it sees leaves your computer.
+Longhaul runs locally and sends no telemetry. The host can include hook notes and requested reports in its own model requests.
 
-## What it reads
+## Codex CLI
+
+The Codex plugin runs a local MCP server over standard input and output. It opens no network port. The status line receives a snapshot from Codex with the current thread, model, working directory, token counts and plan limits.
+
+The adapter reads Codex's existing session logs under `$CODEX_HOME/sessions`. Reports use seven days of activity, or 21 for MCP calls. It checks prompt and command text in memory, counts repeated instructions, matches skill paths and reads usage events. It creates no copy of the transcripts. Large, incomplete or missing files can leave gaps in a report.
+
+Reports include project names, server names, folder rules, observed worker models and aggregate counts. A report requested in chat goes to Codex. Running a report directly from the shell needs no model request. The optional hooks can add worker suggestions, checkpoint reminders and recently used skill names to a model request.
+
+Settings and folder rules live in `$CODEX_HOME/longhaul/settings.json`. The launcher passes overrides to one Codex process. Status line selection, hook approvals, plugin registration and any native compaction thresholds live in Codex's own configuration.
+
+## Claude Code
+
+### What it reads
 
 - **Your prompts**, as you send them, to match them against the classifier rules. The text is read in memory and never kept.
 - **The prompt box**, once, right after the mod resends a prompt it held for a compaction, to clear the copy Claude Code put back there. It is cleared only if it still holds that same text.
@@ -17,7 +29,7 @@ longhaul runs entirely on your machine. It makes no network calls, sends no tele
 - **The skills Claude Code attaches again after a compaction**, to find each skill's part of the text. The parts of skills not used since the previous compaction, and not named in `keep_skills`, are replaced by one line naming them; with `trim_mode` `off` the text is passed on unchanged. The text is never kept.
 - **The rules file you name in `rules_file`**, if you set one.
 
-## What it keeps
+### What it keeps
 
 No files. Everything it keeps is in the storage Claude Code gives each plugin:
 
@@ -26,11 +38,11 @@ No files. Everything it keeps is in the storage Claude Code gives each plugin:
 - A few dates, so a heads-up shows at most once a day or once a week.
 - While a session runs, the names of the skills used in it. They are not kept after it ends.
 
-## What it runs
+### What it runs
 
 No programs.
 
-## Deleting it
+### Deleting it
 
 Claude Code keeps that storage in one file under `<CLAUDE_CONFIG_DIR or ~/.claude>/plugins/store/` whose name starts with `longhaul`. Delete it to clear everything. Uninstalling the plugin stops all reading and keeping.
 

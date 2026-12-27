@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "longhaul": {
+      "command": "node",
+      "cwd": "./codex",
+      "args": [
+        "./index.mjs",
+        "serve"
+      ],
+      "env_vars": [
+        "CODEX_HOME"
+      ]
+    }
+  }
+}

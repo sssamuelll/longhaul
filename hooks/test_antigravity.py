@@ -313,6 +313,8 @@ class AntigravityHookTests(unittest.TestCase):
         env = os.environ.copy()
         env.pop("LONGHAUL_AGY_STATE", None)
         env["HOME"] = str(self.root / "clean-home")
+        # pathlib uses USERPROFILE on Windows. The real legacy state must never enter this test.
+        env["USERPROFILE"] = env["HOME"]
         env["PLUGIN_DATA"] = str(pdata)
         env["AGY_APP_DATA_DIR"] = str(self.app_data)
         proc = subprocess.run(
